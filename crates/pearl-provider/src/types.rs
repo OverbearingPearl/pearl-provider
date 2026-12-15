@@ -78,8 +78,12 @@ impl ImagePart {
         }
     }
 
+    pub fn data(&self) -> String {
+        base64(&self.bytes)
+    }
+
     pub fn data_url(&self) -> String {
-        format!("data:{};base64,{}", self.mime, base64(&self.bytes))
+        format!("data:{};base64,{}", self.mime, self.data())
     }
 }
 

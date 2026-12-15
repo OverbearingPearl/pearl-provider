@@ -14,3 +14,6 @@ categories = ["development-tools"]
 [dependencies]
 pearl-provider.workspace = true
 pearl-openai-chat-completions.workspace = true
+pearl-openai-responses.workspace = true
+pearl-anthropic-messages.workspace = true
+pearl-gemini-generate-content.workspace = true

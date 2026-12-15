@@ -746,6 +746,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "pearl-anthropic-messages"
+version = "0.4.0"
+dependencies = [
+ "pearl-provider",
+ "reqwest",
+ "rstest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "pearl-gemini-generate-content"
+version = "0.4.0"
+dependencies = [
+ "pearl-provider",
+ "reqwest",
+ "rstest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "pearl-openai-chat-completions"
 version = "0.4.0"
 dependencies = [
@@ -760,10 +786,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "pearl-openai-responses"
+version = "0.4.0"
+dependencies = [
+ "pearl-provider",
+ "reqwest",
+ "rstest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "pearl-protocols"
 version = "0.4.0"
 dependencies = [
+ "pearl-anthropic-messages",
+ "pearl-gemini-generate-content",
  "pearl-openai-chat-completions",
+ "pearl-openai-responses",
  "pearl-provider",
 ]
 

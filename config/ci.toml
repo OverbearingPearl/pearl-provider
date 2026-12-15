@@ -11,7 +11,12 @@ msrv = "1.89"
 order = ["contract", "protocols", "facade"]
 [layers.members]
 contract = ["pearl-provider"]
-protocols = ["pearl-openai-chat-completions"]
+protocols = [
+    "pearl-openai-chat-completions",
+    "pearl-openai-responses",
+    "pearl-anthropic-messages",
+    "pearl-gemini-generate-content",
+]
 facade = ["pearl-protocols"]
 
 [[banned]]
