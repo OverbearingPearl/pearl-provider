@@ -8,6 +8,21 @@ use thiserror::Error;
 
 use crate::types::{Completion, CompletionRequest};
 
+/// What kind of refusal an endpoint returned. A protocol crate classifies its
+/// own wording into this contract-level vocabulary so callers can react
+/// without knowing the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalKind {
+    /// The endpoint does not accept the thinking field itself.
+    ThinkingField,
+    /// The endpoint accepts the field but not this thinking rung.
+    ThinkingRung,
+    /// The prompt exceeds the endpoint's context window.
+    ContextOverflow,
+    /// Any other refusal.
+    Other,
+}
+
 #[derive(Debug, Error)]
 pub enum ProviderError {
     #[error("transport: {0}")]
@@ -20,7 +35,11 @@ pub enum ProviderError {
     /// "the response had no usable choice" is true of a refusal and tells the
     /// human nothing about what to change.
     #[error("refused ({status}): {message}")]
-    Refused { status: u16, message: String },
+    Refused {
+        status: u16,
+        message: String,
+        kind: RefusalKind,
+    },
 }
 
 /// A model backend. The loop calls `complete`; it does not know which wire is

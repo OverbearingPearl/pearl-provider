@@ -5,9 +5,10 @@
 //! sometimes a number. Getting that arithmetic wrong blames the endpoint for
 //! our own sum.
 
-use pearl_openai_chat_completions::wire::{Width, effort_word, refusal_width, thinking_fields};
-use pearl_provider::Dialect;
-use pearl_provider::Effort;
+use pearl_openai_chat_completions::wire::{
+    Width, effort_word, refusal_kind, refusal_width, thinking_fields,
+};
+use pearl_provider::{Dialect, Effort, RefusalKind};
 use rstest::rstest;
 
 #[rstest]
@@ -127,4 +128,24 @@ fn given_the_newest_rung_when_a_word_house_is_asked_then_it_arrives_as_the_word_
         Some("none")
     );
     assert_eq!(effort_word(Dialect::Qwen, Some(Effort::XHigh)), None);
+}
+
+#[rstest]
+fn given_refusal_wording_when_classified_then_the_contract_kind_is_clear() {
+    assert_eq!(
+        refusal_kind("Unsupported parameter: 'reasoning_effort' is not supported"),
+        RefusalKind::ThinkingField
+    );
+    assert_eq!(
+        refusal_kind("Invalid value for 'reasoning_effort': 'high' is not supported"),
+        RefusalKind::ThinkingRung
+    );
+    assert_eq!(
+        refusal_kind("This model's maximum context length is 128000 tokens"),
+        RefusalKind::ContextOverflow
+    );
+    assert_eq!(
+        refusal_kind("Invalid 'model': no such model exists"),
+        RefusalKind::Other
+    );
 }

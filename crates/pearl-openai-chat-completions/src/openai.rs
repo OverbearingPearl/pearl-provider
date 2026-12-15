@@ -96,9 +96,12 @@ impl Provider for OpenAiProvider {
             .await
             .map_err(|e| ProviderError::Transport(e.to_string()))?;
         if !status.is_success() {
+            let message = refusal_message(&body);
+            let kind = crate::wire::refusal_kind(&message);
             return Err(ProviderError::Refused {
                 status: status.as_u16(),
-                message: refusal_message(&body),
+                message,
+                kind,
             });
         }
         parse_response(&body)

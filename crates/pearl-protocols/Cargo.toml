@@ -1,0 +1,16 @@
+[package]
+name = "pearl-protocols"
+description = "Selects a concrete model protocol and routes requests through pearl-provider."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["api-bindings", "llm", "provider", "protocol"]
+categories = ["development-tools"]
+
+[dependencies]
+pearl-provider.workspace = true
+pearl-openai-chat-completions.workspace = true

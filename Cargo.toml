@@ -12,6 +12,7 @@ authors = ["OverbearingPearl"]
 
 [workspace.dependencies]
 pearl-provider = { path = "crates/pearl-provider", version = "0.4.0" }
+pearl-openai-chat-completions = { path = "crates/pearl-openai-chat-completions", version = "0.4.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

@@ -760,6 +760,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pearl-protocols"
+version = "0.4.0"
+dependencies = [
+ "pearl-openai-chat-completions",
+ "pearl-provider",
+]
+
+[[package]]
 name = "pearl-provider"
 version = "0.4.0"
 dependencies = [

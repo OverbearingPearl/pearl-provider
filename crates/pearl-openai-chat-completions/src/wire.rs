@@ -7,7 +7,7 @@
 //! place that translation lives, so the ladder and the request cannot
 //! disagree about what a word means.
 
-use pearl_provider::{ChatMessage, CompletionRequest, Dialect, Effort, ToolSpec};
+use pearl_provider::{ChatMessage, CompletionRequest, Dialect, Effort, RefusalKind, ToolSpec};
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
@@ -55,6 +55,47 @@ pub fn refusal_width(message: &str) -> Width {
     } else {
         Width::Rung
     }
+}
+
+/// Classify an endpoint refusal using the wording this wire family uses.
+pub fn refusal_kind(message: &str) -> RefusalKind {
+    if names_thinking(message) {
+        if refusal_width(message) == Width::Field {
+            RefusalKind::ThinkingField
+        } else {
+            RefusalKind::ThinkingRung
+        }
+    } else if names_overflow(message) {
+        RefusalKind::ContextOverflow
+    } else {
+        RefusalKind::Other
+    }
+}
+
+/// Whether a refusal is about the thinking field rather than the request as a
+/// whole. The words are the houses' own names for it.
+fn names_thinking(message: &str) -> bool {
+    const FIELDS: [&str; 5] = [
+        "reasoning_effort",
+        "enable_thinking",
+        "thinking_budget",
+        "budget_tokens",
+        "thinking",
+    ];
+    FIELDS.iter().any(|f| message.contains(f))
+}
+
+/// Whether a refusal says the prompt does not fit the endpoint's window.
+fn names_overflow(message: &str) -> bool {
+    const SAID: [&str; 6] = [
+        "context length",
+        "context_length_exceeded",
+        "context window",
+        "prompt is too long",
+        "too many tokens",
+        "exceeds the maximum number of tokens",
+    ];
+    SAID.iter().any(|s| message.contains(s))
 }
 
 /// The extra body fields this dialect needs. `None` means the request needs

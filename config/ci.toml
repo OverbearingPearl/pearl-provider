@@ -8,10 +8,11 @@ msrv = "1.89"
 
 # Contract before protocol: a protocol crate implements the contract.
 [layers]
-order = ["contract", "protocols"]
+order = ["contract", "protocols", "facade"]
 [layers.members]
 contract = ["pearl-provider"]
 protocols = ["pearl-openai-chat-completions"]
+facade = ["pearl-protocols"]
 
 [[banned]]
 pattern = "\\bdbg!\\s*\\("
