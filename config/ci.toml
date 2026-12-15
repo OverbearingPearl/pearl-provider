@@ -1,0 +1,28 @@
+# Project policy for the ci-rust check suite. Owned by this repository; the
+# suite in ci/ is shared and gets replaced, this file does not. Deep-merged
+# over ci/config.toml, so anything set here wins.
+
+crate-prefix = "pearl"
+main-crate = "pearl-provider"
+msrv = "1.89"
+
+# Contract before protocol: a protocol crate implements the contract.
+[layers]
+order = ["contract", "protocols"]
+[layers.members]
+contract = ["pearl-provider"]
+protocols = ["pearl-openai-chat-completions"]
+
+[[banned]]
+pattern = "\\bdbg!\\s*\\("
+suggestion = "remove the dbg! macro before committing"
+
+[size]
+directories = ["crates"]
+window = 4
+large = 300
+shown = 20
+skip = ["^//", "^use ", "^#\\["]
+
+[coverage]
+directories = ["crates"]
