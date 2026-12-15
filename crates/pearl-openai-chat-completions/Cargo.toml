@@ -1,0 +1,24 @@
+[package]
+name = "pearl-openai-chat-completions"
+description = "The OpenAI-compatible chat completions wire for pearl-provider."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["api-bindings", "openai", "llm"]
+categories = ["development-tools"]
+
+[dependencies]
+pearl-provider.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+rstest.workspace = true
+tempfile.workspace = true
