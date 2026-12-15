@@ -78,6 +78,43 @@ fn given_a_request_when_serialized_then_model_and_messages_on_the_wire() {
 }
 
 #[rstest]
+fn given_a_tool_when_the_request_is_serialized_then_it_has_the_function_shape() {
+    let mut request = request();
+    request.tools.push(pearl_provider::ToolSpec::new(
+        "read",
+        "read a file",
+        json!({"type": "object"}),
+    ));
+    let body = pearl_openai_chat_completions::wire::request_body(&request).unwrap();
+    assert_eq!(body["tools"][0]["type"], json!("function"));
+    assert_eq!(body["tools"][0]["function"]["name"], json!("read"));
+    assert_eq!(
+        body["tools"][0]["function"]["description"],
+        json!("read a file")
+    );
+    assert_eq!(
+        body["tools"][0]["function"]["parameters"]["type"],
+        json!("object")
+    );
+}
+
+#[rstest]
+fn given_an_effort_and_dialect_when_the_request_is_built_then_the_fields_match() {
+    let mut request = request();
+    request.dialect = Dialect::OpenAi;
+    request.effort = Some(pearl_provider::Effort::High);
+    let body = pearl_openai_chat_completions::wire::request_body(&request).unwrap();
+    assert_eq!(body["reasoning_effort"], json!("high"));
+
+    request.dialect = Dialect::Qwen;
+    request.effort = Some(pearl_provider::Effort::Low);
+    let body = pearl_openai_chat_completions::wire::request_body(&request).unwrap();
+    assert_eq!(body["enable_thinking"], json!(true));
+    assert_eq!(body["thinking_budget"], json!(4096));
+    assert!(body.get("reasoning_effort").is_none());
+}
+
+#[rstest]
 fn given_a_picture_when_the_message_is_serialized_then_words_and_pixels_share_one_array() {
     let part = pearl_provider::ImagePart::new("1", "image/png", b"Man".to_vec());
     let message = ChatMessage::new(Role::User, "why 图1?").with_images(vec![part]);

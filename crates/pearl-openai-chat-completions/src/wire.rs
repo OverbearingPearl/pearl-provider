@@ -7,7 +7,7 @@
 //! place that translation lives, so the ladder and the request cannot
 //! disagree about what a word means.
 
-use pearl_provider::{ChatMessage, CompletionRequest, Dialect, Effort};
+use pearl_provider::{ChatMessage, CompletionRequest, Dialect, Effort, ToolSpec};
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
@@ -136,7 +136,7 @@ struct WireRequest<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     stream: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    tools: &'a Vec<pearl_provider::ToolSpec>,
+    tools: Vec<WireTool<'a>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<String>,
     /// Fields a house wants that the compatibility layer does not name:
@@ -153,10 +153,42 @@ impl<'a> WireRequest<'a> {
             model: &request.model,
             messages: request.messages.iter().map(WireMessage).collect(),
             stream: request.stream,
-            tools: &request.tools,
+            tools: request.tools.iter().map(WireTool).collect(),
             reasoning_effort: effort_word(request.dialect, request.effort),
             extra: thinking_fields(request.dialect, request.effort, request.window),
         }
+    }
+}
+
+/// One tool in the shape `/chat/completions` reads.
+struct WireTool<'a>(&'a ToolSpec);
+
+impl Serialize for WireTool<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        #[derive(Serialize)]
+        struct Function<'a> {
+            name: &'a str,
+            description: &'a str,
+            parameters: &'a Value,
+        }
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            function: Function<'a>,
+        }
+        Wire {
+            kind: "function",
+            function: Function {
+                name: &self.0.name,
+                description: &self.0.description,
+                parameters: &self.0.parameters,
+            },
+        }
+        .serialize(serializer)
     }
 }
 

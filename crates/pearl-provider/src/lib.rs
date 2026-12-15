@@ -16,6 +16,6 @@ pub use effort::Effort;
 pub use houses::Houses;
 pub use provider::{Provider, ProviderError};
 pub use types::{
-    ChatMessage, Completion, CompletionRequest, Function, FunctionSpec, ImagePart, Role, ToolCall,
-    ToolSpec, Usage,
+    ChatMessage, Completion, CompletionRequest, Function, ImagePart, Role, ToolCall, ToolSpec,
+    Usage,
 };

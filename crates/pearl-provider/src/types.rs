@@ -39,16 +39,8 @@ fn function_type() -> String {
 }
 
 /// A tool offered to the model: a name, a description, and a JSON schema.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolSpec {
-    #[serde(rename = "type", default = "function_type")]
-    pub kind: String,
-    pub function: FunctionSpec,
-}
-
-/// The function half of a tool spec.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct FunctionSpec {
     pub name: String,
     pub description: String,
     pub parameters: Value,
@@ -57,12 +49,9 @@ pub struct FunctionSpec {
 impl ToolSpec {
     pub fn new(name: impl Into<String>, description: impl Into<String>, parameters: Value) -> Self {
         Self {
-            kind: function_type(),
-            function: FunctionSpec {
-                name: name.into(),
-                description: description.into(),
-                parameters,
-            },
+            name: name.into(),
+            description: description.into(),
+            parameters,
         }
     }
 }
