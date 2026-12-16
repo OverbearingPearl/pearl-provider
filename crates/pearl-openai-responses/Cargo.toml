@@ -13,11 +13,9 @@ categories = ["development-tools"]
 
 [dependencies]
 pearl-provider.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true
-tokio.workspace = true
 
 [dev-dependencies]
 rstest.workspace = true
-tempfile.workspace = true
+tokio.workspace = true
