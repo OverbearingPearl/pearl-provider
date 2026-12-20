@@ -16,7 +16,6 @@ fn request() -> CompletionRequest {
     CompletionRequest {
         model: String::from("gemini-2.5-flash"),
         messages: vec![ChatMessage::new(Role::User, "hi")],
-        stream: false,
         tools: vec![],
         effort: None,
         dialect: Dialect::OpenAi,
@@ -179,15 +178,6 @@ fn given_refusal_wording_when_classified_then_the_contract_kind_is_clear() {
     assert_eq!(refusal_kind("API key not valid"), RefusalKind::Other);
 }
 
-#[tokio::test]
-async fn given_stream_when_requested_then_the_provider_refuses_before_the_network() {
-    let mut req = request();
-    req.stream = true;
-    let provider = GeminiProvider::new("http://127.0.0.1:1", "");
-    let error = provider.complete(req).await.unwrap_err().to_string();
-    assert!(error.contains("stream"), "{error}");
-}
-
 #[rstest]
 fn given_a_base_url_when_the_endpoint_is_built_then_the_version_and_model_path_are_right() {
     let provider = GeminiProvider::new("https://generativelanguage.googleapis.com", "k");
@@ -203,16 +193,16 @@ fn given_a_base_url_when_the_endpoint_is_built_then_the_version_and_model_path_a
 }
 
 #[tokio::test]
-async fn given_a_provider_when_a_request_is_sent_then_the_generate_path_and_key_arrive() {
+async fn given_a_provider_when_a_request_is_sent_then_the_stream_path_and_key_arrive() {
     let (url, handle) = serve_once(
         r#"{"modelVersion":"gemini-2.5-flash","candidates":[{"content":{"parts":[{"text":"ok"}]}}]}"#,
     );
     let provider = GeminiProvider::new(url, "gem-key");
-    let done = provider.complete(request()).await.unwrap();
+    let done = provider.stream(request(), &mut |_| {}).await.unwrap();
     assert_eq!(done.content, "ok");
     let seen = handle.join().unwrap();
     assert!(
-        seen.starts_with("POST /v1beta/models/gemini-2.5-flash:generateContent "),
+        seen.starts_with("POST /v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse "),
         "{seen}"
     );
     assert!(

@@ -1,8 +1,9 @@
 //! pearl-gemini-generate-content --- the native Gemini `generateContent` wire
 //! for `pearl-provider`.
 //!
-//! `complete` speaks `generateContent` and `stream` speaks
-//! `streamGenerateContent?alt=sse`; both return the same `Completion`.
+//! `stream` speaks `streamGenerateContent?alt=sse` and falls back once to
+//! `generateContent` when the streaming endpoint is refused; both return the
+//! same `Completion`.
 
 pub mod generate;
 pub mod wire;

@@ -110,15 +110,6 @@ impl<F: Fn() -> String> Client<F> {
 }
 
 impl<F: Fn() -> String + Sync> Provider for Client<F> {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
-        match self {
-            Self::OpenAiChatCompletions(houses) => houses.complete(request).await,
-            Self::OpenAiResponses(houses) => houses.complete(request).await,
-            Self::AnthropicMessages(houses) => houses.complete(request).await,
-            Self::GeminiGenerateContent(houses) => houses.complete(request).await,
-        }
-    }
-
     async fn stream(
         &self,
         request: CompletionRequest,

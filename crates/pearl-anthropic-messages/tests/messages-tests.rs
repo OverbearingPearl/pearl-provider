@@ -16,7 +16,6 @@ fn request() -> CompletionRequest {
     CompletionRequest {
         model: String::from("claude-sonnet-4-5"),
         messages: vec![ChatMessage::new(Role::User, "hi")],
-        stream: false,
         tools: vec![],
         effort: None,
         dialect: Dialect::Anthropic,
@@ -77,7 +76,7 @@ fn given_system_user_history_and_tools_when_serialized_then_anthropic_shape_is_u
         json!({"type": "object"}),
     ));
 
-    let body = request_body(&req);
+    let body = request_body(&req, false);
     assert_eq!(body["model"], json!("claude-sonnet-4-5"));
     assert_eq!(body["system"], json!("sys"));
     assert!(body["max_tokens"].as_u64().unwrap() > 0);
@@ -103,7 +102,7 @@ fn given_system_user_history_and_tools_when_serialized_then_anthropic_shape_is_u
 fn given_an_effort_when_serialized_then_the_thinking_budget_fits_under_max_tokens() {
     let mut req = request();
     req.effort = Some(Effort::Max);
-    let body = request_body(&req);
+    let body = request_body(&req, false);
     let max = body["max_tokens"].as_u64().unwrap();
     let budget = body["thinking"]["budget_tokens"].as_u64().unwrap();
     assert!(max > 0);
@@ -111,10 +110,10 @@ fn given_an_effort_when_serialized_then_the_thinking_budget_fits_under_max_token
     assert_eq!(body["thinking"]["type"], json!("enabled"));
 
     req.effort = Some(Effort::Off);
-    assert!(request_body(&req).get("thinking").is_none());
+    assert!(request_body(&req, false).get("thinking").is_none());
 
     req.effort = None;
-    assert!(request_body(&req).get("thinking").is_none());
+    assert!(request_body(&req, false).get("thinking").is_none());
 }
 
 #[rstest]
@@ -166,15 +165,6 @@ fn given_refusal_wording_when_classified_then_the_contract_kind_is_clear() {
     assert_eq!(refusal_kind("invalid model"), RefusalKind::Other);
 }
 
-#[tokio::test]
-async fn given_stream_when_requested_then_the_provider_refuses_before_the_network() {
-    let mut req = request();
-    req.stream = true;
-    let provider = AnthropicProvider::new("http://127.0.0.1:1", "");
-    let error = provider.complete(req).await.unwrap_err().to_string();
-    assert!(error.contains("stream"), "{error}");
-}
-
 #[rstest]
 fn given_a_base_with_a_version_when_the_endpoint_is_built_then_messages_is_appended_once() {
     let provider = AnthropicProvider::new("https://api.anthropic.com/v1", "k");
@@ -189,7 +179,7 @@ async fn given_a_provider_when_a_request_is_sent_then_messages_path_and_headers_
         r#"{"model":"claude-sonnet-4-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":3,"output_tokens":4}}"#,
     );
     let provider = AnthropicProvider::new(format!("{url}/v1"), "sk-ant-test");
-    let done = provider.complete(request()).await.unwrap();
+    let done = provider.stream(request(), &mut |_| {}).await.unwrap();
     assert_eq!(done.content, "ok");
     let seen = handle.join().unwrap();
     assert!(seen.starts_with("POST /v1/messages "), "{seen}");

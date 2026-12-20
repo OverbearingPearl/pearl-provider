@@ -99,19 +99,25 @@ pub fn parse_response(body: &str) -> Result<Completion, ProviderError> {
     wire.into_completion().ok_or(ProviderError::EmptyResponse)
 }
 
-impl Provider for OpenAiProvider {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
-        let url = self.url()?;
-        let body = crate::wire::request_body(&request)
+impl OpenAiProvider {
+    /// Ask for one whole answer: the fallback for an endpoint that refuses a
+    /// streaming request. No delta is reported; the caller sees an unmeasured
+    /// round with the same completion shape.
+    async fn stream_whole(
+        &self,
+        url: &reqwest::Url,
+        request: &CompletionRequest,
+    ) -> Result<Completion, ProviderError> {
+        let body = crate::wire::request_body(request, false)
             .map_err(|e| ProviderError::Transport(e.to_string()))?;
-        let response = self.post(&url, &body).await?;
+        let response = self.post(url, &body).await?;
         let status = response.status();
-        let body = response
+        let text = response
             .text()
             .await
             .map_err(|e| ProviderError::Transport(e.to_string()))?;
         if !status.is_success() {
-            let message = refusal_message(&body);
+            let message = refusal_message(&text);
             let kind = crate::wire::refusal_kind(&message);
             return Err(ProviderError::Refused {
                 status: status.as_u16(),
@@ -119,17 +125,17 @@ impl Provider for OpenAiProvider {
                 kind,
             });
         }
-        parse_response(&body)
+        parse_response(&text)
     }
+}
 
+impl Provider for OpenAiProvider {
     async fn stream(
         &self,
         request: CompletionRequest,
         on_delta: &mut (dyn FnMut(Delta) + Send),
     ) -> Result<Completion, ProviderError> {
-        let mut streaming = request.clone();
-        streaming.stream = true;
-        let mut body = crate::wire::request_body(&streaming)
+        let mut body = crate::wire::request_body(&request, true)
             .map_err(|e| ProviderError::Transport(e.to_string()))?;
         let url = self.url()?;
         let mut response = self.post(&url, &body).await?;
@@ -144,13 +150,15 @@ impl Provider for OpenAiProvider {
             // the whole request for that one field; ask again without it and
             // let the runner's estimator cover the missing usage.
             let said = message.to_lowercase();
-            let retry = matches!(status.as_u16(), 400 | 404 | 422)
-                && (said.contains("stream_options") || said.contains("include_usage"));
-            if retry {
+            if matches!(status.as_u16(), 400 | 404 | 422)
+                && (said.contains("stream_options") || said.contains("include_usage"))
+            {
                 if let Some(map) = body.as_object_mut() {
                     map.remove("stream_options");
                 }
                 response = self.post(&url, &body).await?;
+            } else if pearl_provider::streaming_unsupported(status.as_u16(), &message) {
+                return self.stream_whole(&url, &request).await;
             } else {
                 let kind = crate::wire::refusal_kind(&message);
                 return Err(ProviderError::Refused {
@@ -167,6 +175,9 @@ impl Provider for OpenAiProvider {
                 .await
                 .map_err(|e| ProviderError::Transport(e.to_string()))?;
             let message = refusal_message(&text);
+            if pearl_provider::streaming_unsupported(status.as_u16(), &message) {
+                return self.stream_whole(&url, &request).await;
+            }
             let kind = crate::wire::refusal_kind(&message);
             return Err(ProviderError::Refused {
                 status: status.as_u16(),
@@ -429,13 +440,6 @@ impl<F: Fn() -> String> OpenAiHouses<F> {
 }
 
 impl<F: Fn() -> String + Sync> Provider for OpenAiHouses<F> {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
-        let key = self.houses.credential().map(|c| c.key).unwrap_or_default();
-        OpenAiProvider::new(self.houses.endpoint(), key)
-            .complete(request)
-            .await
-    }
-
     async fn stream(
         &self,
         request: CompletionRequest,

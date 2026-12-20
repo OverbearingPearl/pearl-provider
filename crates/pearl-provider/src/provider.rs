@@ -42,30 +42,31 @@ pub enum ProviderError {
     },
 }
 
-/// A model backend. The loop calls `complete`; it does not know which wire is
-/// underneath. Async by trait so a mock can stand in for the network in tests.
-pub trait Provider {
-    fn complete(
-        &self,
-        request: CompletionRequest,
-    ) -> impl std::future::Future<Output = Result<Completion, ProviderError>> + Send;
+/// Whether a refusal says the endpoint cannot answer a streaming request, so
+/// the wire may ask again for one whole answer instead. A 404 or 405 on a
+/// streaming path, or a 400/422 that names streaming, is a property of the
+/// endpoint; a context-overflow or thinking refusal is not.
+pub fn streaming_unsupported(status: u16, message: &str) -> bool {
+    match status {
+        404 | 405 => true,
+        400 | 422 => message.to_lowercase().contains("stream"),
+        _ => false,
+    }
+}
 
-    /// The same request answered as it arrives: each piece is handed to
-    /// `on_delta`, and the whole `Completion` is still returned at the end.
-    /// A wire that streams forces its streaming path here regardless of
-    /// `request.stream`.
-    ///
-    /// The default is a provider that answers whole: no delta is reported and
-    /// `complete` stands in. A real wire overrides this; a mock that only
-    /// wants to answer whole does not have to.
+/// A model backend. The loop calls `stream`; it does not know which wire is
+/// underneath. Async by trait so a mock can stand in for the network in tests.
+///
+/// `stream` is the one way to ask: each piece of the answer is handed to
+/// `on_delta` as it arrives, and the whole `Completion` comes back at the end.
+/// A wire whose endpoint cannot stream answers through an internal fallback:
+/// no delta is reported, and the completion has the same shape.
+pub trait Provider {
     fn stream(
         &self,
         request: CompletionRequest,
         on_delta: &mut (dyn FnMut(Delta) + Send),
-    ) -> impl std::future::Future<Output = Result<Completion, ProviderError>> + Send {
-        let _ = on_delta;
-        self.complete(request)
-    }
+    ) -> impl std::future::Future<Output = Result<Completion, ProviderError>> + Send;
 
     /// The house this provider bills right now. A bill carries this name so a
     /// price can be read with the payer that was in force when the request went
@@ -81,13 +82,6 @@ pub trait Provider {
 /// endpoint through one handle, so a launch can fork its runner without
 /// cloning credentials or choosing a second model.
 impl<P: Provider + ?Sized> Provider for std::sync::Arc<P> {
-    fn complete(
-        &self,
-        request: CompletionRequest,
-    ) -> impl std::future::Future<Output = Result<Completion, ProviderError>> + Send {
-        self.as_ref().complete(request)
-    }
-
     fn stream(
         &self,
         request: CompletionRequest,

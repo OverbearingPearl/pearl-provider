@@ -13,7 +13,6 @@ fn request() -> CompletionRequest {
     CompletionRequest {
         model: String::from("m"),
         messages: vec![ChatMessage::new(Role::User, "hi")],
-        stream: false,
         tools: vec![],
         effort: None,
         dialect: Dialect::OpenAi,
@@ -63,13 +62,12 @@ fn given_a_request_when_serialized_then_model_and_messages_on_the_wire() {
     let request = CompletionRequest {
         model: "deepseek-chat".into(),
         messages: vec![ChatMessage::new(Role::User, "hi")],
-        stream: false,
         tools: vec![],
         effort: None,
         dialect: Dialect::OpenAi,
         window: 128_000,
     };
-    let json = pearl_openai_chat_completions::wire::request_body(&request).unwrap();
+    let json = pearl_openai_chat_completions::wire::request_body(&request, false).unwrap();
     assert_eq!(json["model"], "deepseek-chat");
     assert_eq!(json["messages"][0]["role"], "user");
     assert_eq!(json["messages"][0]["content"], "hi");
@@ -85,7 +83,7 @@ fn given_a_tool_when_the_request_is_serialized_then_it_has_the_function_shape() 
         "read a file",
         json!({"type": "object"}),
     ));
-    let body = pearl_openai_chat_completions::wire::request_body(&request).unwrap();
+    let body = pearl_openai_chat_completions::wire::request_body(&request, false).unwrap();
     assert_eq!(body["tools"][0]["type"], json!("function"));
     assert_eq!(body["tools"][0]["function"]["name"], json!("read"));
     assert_eq!(
@@ -103,12 +101,12 @@ fn given_an_effort_and_dialect_when_the_request_is_built_then_the_fields_match()
     let mut request = request();
     request.dialect = Dialect::OpenAi;
     request.effort = Some(pearl_provider::Effort::High);
-    let body = pearl_openai_chat_completions::wire::request_body(&request).unwrap();
+    let body = pearl_openai_chat_completions::wire::request_body(&request, false).unwrap();
     assert_eq!(body["reasoning_effort"], json!("high"));
 
     request.dialect = Dialect::Qwen;
     request.effort = Some(pearl_provider::Effort::Low);
-    let body = pearl_openai_chat_completions::wire::request_body(&request).unwrap();
+    let body = pearl_openai_chat_completions::wire::request_body(&request, false).unwrap();
     assert_eq!(body["enable_thinking"], json!(true));
     assert_eq!(body["thinking_budget"], json!(4096));
     assert!(body.get("reasoning_effort").is_none());
@@ -142,7 +140,11 @@ fn given_a_text_only_message_when_it_is_serialized_then_content_is_still_a_strin
 struct EchoProvider;
 
 impl Provider for EchoProvider {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let last = request
             .messages
             .last()
@@ -160,18 +162,17 @@ impl Provider for EchoProvider {
 
 #[rstest]
 #[tokio::test]
-async fn given_a_mock_provider_when_complete_then_it_answers_offline() {
+async fn given_a_mock_provider_when_streamed_then_it_answers_offline() {
     let provider = EchoProvider;
     let request = CompletionRequest {
         model: "mock".into(),
         messages: vec![ChatMessage::new(Role::User, "ping")],
-        stream: false,
         tools: vec![],
         effort: None,
         dialect: Dialect::OpenAi,
         window: 128_000,
     };
-    let completion = provider.complete(request).await.unwrap();
+    let completion = provider.stream(request, &mut |_| {}).await.unwrap();
     assert_eq!(completion.content, "echo: ping");
 }
 
@@ -181,7 +182,7 @@ async fn given_a_key_copied_with_a_trailing_line_break_when_the_answer_is_asked_
  {
     let (url, handle) = serve_once(r#"{"model":"m","choices":[{"message":{"content":"ok"}}]}"#);
     let provider = OpenAiProvider::new(url, "sk-abc\n");
-    let done = provider.complete(request()).await.unwrap();
+    let done = provider.stream(request(), &mut |_| {}).await.unwrap();
     assert_eq!(done.content, "ok");
     let seen = handle.join().unwrap();
     let authorization = seen
@@ -205,7 +206,11 @@ async fn given_a_key_that_holds_a_line_break_inside_when_the_answer_is_asked_for
         "https://llm-l5plvn5p70xoh8n5.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
         "sk-abc\ndef",
     );
-    let error = provider.complete(request()).await.unwrap_err().to_string();
+    let error = provider
+        .stream(request(), &mut |_| {})
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(
         error.contains("key for dashscope"),
         "the refusal did not name the key: {error}"
@@ -224,7 +229,11 @@ async fn given_an_address_written_without_a_scheme_when_the_answer_is_asked_for_
         "llm-l5plvn5p70xoh8n5.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
         "",
     );
-    let error = provider.complete(request()).await.unwrap_err().to_string();
+    let error = provider
+        .stream(request(), &mut |_| {})
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(
         error.contains("https://"),
         "the refusal did not say how to write the address: {error}"

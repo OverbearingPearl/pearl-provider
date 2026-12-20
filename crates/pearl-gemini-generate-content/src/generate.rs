@@ -78,28 +78,26 @@ pub fn parse_response(body: &str) -> Result<Completion, ProviderError> {
     crate::wire::parse_response(body)
 }
 
-impl Provider for GeminiProvider {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
-        if request.stream {
-            return Err(ProviderError::Transport(String::from(
-                "this protocol uses generateContent rather than streamGenerateContent; set stream=false",
-            )));
-        }
+impl GeminiProvider {
+    /// Ask for one whole answer through `generateContent`: the fallback for an
+    /// endpoint or proxy that does not answer `streamGenerateContent`. No
+    /// delta is reported; the completion has the same shape as a streamed one.
+    async fn stream_whole(&self, request: &CompletionRequest) -> Result<Completion, ProviderError> {
         let endpoint = self.endpoint(&request.model);
         let url = reqwest::Url::parse(&endpoint).map_err(|e| {
             ProviderError::Transport(format!(
                 "the address {endpoint:?} is not a URL a request can go to ({e}); write it with https:// and no line break"
             ))
         })?;
-        let body = crate::wire::request_body(&request);
+        let body = crate::wire::request_body(request);
         let response = self.post(&url, &body).await?;
         let status = response.status();
-        let body = response
+        let text = response
             .text()
             .await
             .map_err(|e| ProviderError::Transport(e.to_string()))?;
         if !status.is_success() {
-            let message = refusal_message(&body);
+            let message = refusal_message(&text);
             let kind = crate::wire::refusal_kind(&message);
             return Err(ProviderError::Refused {
                 status: status.as_u16(),
@@ -107,9 +105,11 @@ impl Provider for GeminiProvider {
                 kind,
             });
         }
-        parse_response(&body)
+        parse_response(&text)
     }
+}
 
+impl Provider for GeminiProvider {
     async fn stream(
         &self,
         request: CompletionRequest,
@@ -130,12 +130,28 @@ impl Provider for GeminiProvider {
                 .await
                 .map_err(|e| ProviderError::Transport(e.to_string()))?;
             let message = refusal_message(&text);
+            if pearl_provider::streaming_unsupported(status.as_u16(), &message) {
+                return self.stream_whole(&request).await;
+            }
             let kind = crate::wire::refusal_kind(&message);
             return Err(ProviderError::Refused {
                 status: status.as_u16(),
                 message,
                 kind,
             });
+        }
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if content_type.contains("application/json") || content_type.contains("+json") {
+            let body = response
+                .text()
+                .await
+                .map_err(|e| ProviderError::Transport(e.to_string()))?;
+            return parse_response(&body);
         }
         let mut state = StreamState::default();
         let mut decoder = SseDecoder::new();
@@ -353,13 +369,6 @@ impl<F: Fn() -> String> GeminiHouses<F> {
 }
 
 impl<F: Fn() -> String + Sync> Provider for GeminiHouses<F> {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
-        let key = self.houses.credential().map(|c| c.key).unwrap_or_default();
-        GeminiProvider::new(self.houses.endpoint(), key)
-            .complete(request)
-            .await
-    }
-
     async fn stream(
         &self,
         request: CompletionRequest,

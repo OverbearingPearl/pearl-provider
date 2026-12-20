@@ -4,8 +4,9 @@ use pearl_provider::types::{ChatMessage, CompletionRequest, Function, Role, Tool
 use pearl_provider::{Completion, Effort, ProviderError, RefusalKind, Usage};
 use serde_json::{Value, json};
 
-/// Build the body sent to `/responses`.
-pub fn request_body(request: &CompletionRequest) -> Value {
+/// Build the body sent to `/responses`, asking for a stream when `stream` is
+/// true and for one whole body when it is false.
+pub fn request_body(request: &CompletionRequest, stream: bool) -> Value {
     let mut body = serde_json::Map::new();
     body.insert(String::from("model"), json!(request.model));
     body.insert(
@@ -33,7 +34,7 @@ pub fn request_body(request: &CompletionRequest) -> Value {
         body.insert(String::from("reasoning"), json!({ "effort": effort }));
     }
 
-    if request.stream {
+    if stream {
         body.insert(String::from("stream"), json!(true));
     }
 

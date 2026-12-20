@@ -171,7 +171,6 @@ impl ChatMessage {
 pub struct CompletionRequest {
     pub model: String,
     pub messages: Vec<ChatMessage>,
-    pub stream: bool,
     pub tools: Vec<ToolSpec>,
     /// How hard to think, when the endpoint has such a knob. `None` leaves the
     /// decision to the endpoint.

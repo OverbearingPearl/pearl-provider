@@ -16,7 +16,6 @@ fn request() -> CompletionRequest {
     CompletionRequest {
         model: String::from("gpt-4.1"),
         messages: vec![ChatMessage::new(Role::User, "hi")],
-        stream: false,
         tools: vec![],
         effort: None,
         dialect: Dialect::OpenAi,
@@ -48,7 +47,7 @@ fn given_a_request_when_serialized_then_model_and_input_items_use_the_responses_
     let mut req = request();
     req.messages
         .insert(0, ChatMessage::new(Role::System, "be brief"));
-    let body = request_body(&req);
+    let body = request_body(&req, false);
     assert_eq!(body["model"], json!("gpt-4.1"));
     assert!(body.get("messages").is_none());
     assert_eq!(body["input"][0]["role"], json!("system"));
@@ -85,7 +84,7 @@ fn given_images_tool_calls_and_tools_when_serialized_then_input_and_tools_match(
         json!({"type": "object"}),
     ));
 
-    let body = request_body(&req);
+    let body = request_body(&req, false);
     assert_eq!(body["input"][1]["content"][1]["type"], json!("input_image"));
     assert_eq!(
         body["input"][1]["content"][1]["image_url"],
@@ -106,22 +105,19 @@ fn given_images_tool_calls_and_tools_when_serialized_then_input_and_tools_match(
 fn given_an_effort_when_serialized_then_reasoning_effort_is_set() {
     let mut req = request();
     req.effort = Some(Effort::High);
-    assert_eq!(request_body(&req)["reasoning"]["effort"], json!("high"));
+    assert_eq!(
+        request_body(&req, false)["reasoning"]["effort"],
+        json!("high")
+    );
 
     req.effort = Some(Effort::Off);
-    assert_eq!(request_body(&req)["reasoning"]["effort"], json!("none"));
+    assert_eq!(
+        request_body(&req, false)["reasoning"]["effort"],
+        json!("none")
+    );
 
     req.effort = None;
-    assert!(request_body(&req).get("reasoning").is_none());
-}
-
-#[tokio::test]
-async fn given_stream_when_requested_then_the_provider_refuses_before_the_network() {
-    let mut req = request();
-    req.stream = true;
-    let provider = OpenAiResponsesProvider::new("http://127.0.0.1:1", "");
-    let error = provider.complete(req).await.unwrap_err().to_string();
-    assert!(error.contains("stream"), "{error}");
+    assert!(request_body(&req, false).get("reasoning").is_none());
 }
 
 #[rstest]
@@ -177,7 +173,7 @@ async fn given_a_provider_when_a_request_is_sent_then_the_responses_path_and_bea
         r#"{"model":"gpt-4.1","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}"#,
     );
     let provider = OpenAiResponsesProvider::new(format!("{url}/v1"), "sk-test");
-    let done = provider.complete(request()).await.unwrap();
+    let done = provider.stream(request(), &mut |_| {}).await.unwrap();
     assert_eq!(done.content, "ok");
     let seen = handle.join().unwrap();
     assert!(seen.starts_with("POST /v1/responses "), "{seen}");

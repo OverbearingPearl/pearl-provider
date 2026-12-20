@@ -12,7 +12,6 @@ fn request() -> CompletionRequest {
     CompletionRequest {
         model: String::from("gpt-4.1"),
         messages: vec![ChatMessage::new(Role::User, "hi")],
-        stream: false,
         tools: vec![],
         effort: None,
         dialect: Dialect::OpenAi,
@@ -125,4 +124,62 @@ async fn given_a_responses_stream_when_read_then_deltas_arrive_and_the_completio
         ]
     );
     assert_eq!(completion, parse_response(WHOLE).unwrap());
+}
+
+/// A server that refuses the streaming request once, then answers the whole
+/// request with one JSON body; returns both request heads it saw.
+fn serve_fallback(
+    refusal_status: u16,
+    refusal: &'static str,
+    whole: &'static str,
+) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let handle = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for (status, body) in [(refusal_status, refusal), (200u16, whole)] {
+            let (mut sock, _) = listener.accept().unwrap();
+            seen.push(read_request(&mut sock));
+            let response = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(response.as_bytes());
+        }
+        seen
+    });
+    (url, handle)
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_server_that_refuses_streaming_when_read_then_the_whole_answer_returns_with_no_deltas()
+ {
+    let (url, handle) = serve_fallback(
+        400,
+        r#"{"error":{"message":"streaming is not supported by this server"}}"#,
+        WHOLE,
+    );
+    let provider = OpenAiResponsesProvider::new(url, "");
+    let mut deltas: Vec<Delta> = Vec::new();
+    let completion = provider
+        .stream(request(), &mut |delta| deltas.push(delta))
+        .await
+        .unwrap();
+    let seen = handle.join().unwrap();
+    assert!(
+        deltas.is_empty(),
+        "a whole fallback reported deltas: {deltas:?}"
+    );
+    assert_eq!(completion, parse_response(WHOLE).unwrap());
+    assert!(
+        seen[0].contains("\"stream\":true"),
+        "the first request did not try to stream:\n{}",
+        seen[0]
+    );
+    assert!(
+        !seen[1].contains("\"stream\":true"),
+        "the fallback request asked for a stream:\n{}",
+        seen[1]
+    );
 }

@@ -12,7 +12,6 @@ fn request() -> CompletionRequest {
     CompletionRequest {
         model: String::from("deepseek-chat"),
         messages: vec![ChatMessage::new(Role::User, "hi")],
-        stream: false,
         tools: vec![],
         effort: None,
         dialect: Dialect::OpenAi,
@@ -133,5 +132,64 @@ async fn given_a_role_only_chunk_when_streamed_then_it_is_not_reported_as_conten
     assert!(
         deltas.is_empty(),
         "a role-only chunk was reported as content: {deltas:?}"
+    );
+}
+
+/// A server that refuses the streaming request once, then answers the whole
+/// request with one JSON body; returns both request heads it saw.
+fn serve_fallback(
+    refusal_status: u16,
+    refusal: &'static str,
+    whole: &'static str,
+) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let handle = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for (status, body) in [(refusal_status, refusal), (200u16, whole)] {
+            let (mut sock, _) = listener.accept().unwrap();
+            seen.push(read_request(&mut sock));
+            let response = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(response.as_bytes());
+        }
+        seen
+    });
+    (url, handle)
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_server_that_refuses_streaming_when_read_then_the_whole_answer_returns_with_no_deltas()
+ {
+    let whole = r#"{"model":"deepseek-chat","choices":[{"message":{"content":"whole answer"}}],"usage":{"prompt_tokens":10,"completion_tokens":2}}"#;
+    let (url, handle) = serve_fallback(
+        400,
+        r#"{"error":{"message":"stream is not supported by this server"}}"#,
+        whole,
+    );
+    let provider = OpenAiProvider::new(url, "");
+    let mut deltas: Vec<Delta> = Vec::new();
+    let completion = provider
+        .stream(request(), &mut |delta| deltas.push(delta))
+        .await
+        .unwrap();
+    let seen = handle.join().unwrap();
+    assert!(
+        deltas.is_empty(),
+        "a whole fallback reported deltas: {deltas:?}"
+    );
+    assert_eq!(completion, parse_response(whole).unwrap());
+    assert!(
+        seen[0].contains("\"stream\":true"),
+        "the first request did not try to stream:\n{}",
+        seen[0]
+    );
+    assert!(
+        !seen[1].contains("\"stream\":true"),
+        "the fallback request asked for a stream:\n{}",
+        seen[1]
     );
 }

@@ -15,7 +15,7 @@ pub mod types;
 pub use dialect::Dialect;
 pub use effort::Effort;
 pub use houses::Houses;
-pub use provider::{Provider, ProviderError, RefusalKind};
+pub use provider::{Provider, ProviderError, RefusalKind, streaming_unsupported};
 pub use sse::{SseDecoder, SseEvent};
 pub use types::{
     ChatMessage, Completion, CompletionRequest, Delta, Function, ImagePart, Role, ToolCall,

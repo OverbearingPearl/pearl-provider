@@ -4,8 +4,9 @@ use pearl_provider::types::{ChatMessage, CompletionRequest, Function, Role, Tool
 use pearl_provider::{Completion, Effort, ImagePart, ProviderError, RefusalKind, Usage};
 use serde_json::{Value, json};
 
-/// Build the body sent to `/v1/messages`.
-pub fn request_body(request: &CompletionRequest) -> Value {
+/// Build the body sent to `/v1/messages`, asking for a stream when `stream`
+/// is true and for one whole body when it is false.
+pub fn request_body(request: &CompletionRequest, stream: bool) -> Value {
     let mut system = Vec::new();
     let mut messages = Vec::new();
 
@@ -79,7 +80,7 @@ pub fn request_body(request: &CompletionRequest) -> Value {
     if let Some(thinking) = thinking {
         body.insert(String::from("thinking"), thinking);
     }
-    if request.stream {
+    if stream {
         body.insert(String::from("stream"), json!(true));
     }
     Value::Object(body)

@@ -193,12 +193,12 @@ struct WireRequest<'a> {
 }
 
 impl<'a> WireRequest<'a> {
-    fn from_request(request: &'a CompletionRequest) -> Self {
+    fn from_request(request: &'a CompletionRequest, stream: bool) -> Self {
         Self {
             model: &request.model,
             messages: request.messages.iter().map(WireMessage).collect(),
-            stream: request.stream,
-            stream_options: request.stream.then(|| json!({ "include_usage": true })),
+            stream,
+            stream_options: stream.then(|| json!({ "include_usage": true })),
             tools: request.tools.iter().map(WireTool).collect(),
             reasoning_effort: effort_word(request.dialect, request.effort),
             extra: thinking_fields(request.dialect, request.effort, request.window),
@@ -274,9 +274,10 @@ impl Serialize for WireMessage<'_> {
     }
 }
 
-/// Build the JSON body sent to `/chat/completions`.
-pub fn request_body(request: &CompletionRequest) -> Result<Value, serde_json::Error> {
-    serde_json::to_value(WireRequest::from_request(request))
+/// Build the JSON body sent to `/chat/completions`, asking for a stream when
+/// `stream` is true and for one whole body when it is false.
+pub fn request_body(request: &CompletionRequest, stream: bool) -> Result<Value, serde_json::Error> {
+    serde_json::to_value(WireRequest::from_request(request, stream))
 }
 
 /// Serialize messages in their `/chat/completions` wire shape. Used by tests

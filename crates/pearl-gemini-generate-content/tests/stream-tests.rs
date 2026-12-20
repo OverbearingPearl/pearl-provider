@@ -12,7 +12,6 @@ fn request() -> CompletionRequest {
     CompletionRequest {
         model: String::from("gemini-test"),
         messages: vec![ChatMessage::new(Role::User, "hi")],
-        stream: false,
         tools: vec![],
         effort: None,
         dialect: Dialect::OpenAi,
@@ -110,4 +109,61 @@ async fn given_a_gemini_stream_when_read_then_chunks_are_dispatched_and_usage_la
     assert_eq!(completion.usage.prompt_tokens, 10);
     assert_eq!(completion.usage.completion_tokens, 5);
     assert_eq!(completion.usage.cached_tokens, 3);
+}
+
+/// A server that refuses the streaming request once, then answers the whole
+/// request with one JSON body; returns both request heads it saw.
+fn serve_fallback(
+    refusal_status: u16,
+    refusal: &'static str,
+    whole: &'static str,
+) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let handle = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for (status, body) in [(refusal_status, refusal), (200u16, whole)] {
+            let (mut sock, _) = listener.accept().unwrap();
+            seen.push(read_request(&mut sock));
+            let response = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(response.as_bytes());
+        }
+        seen
+    });
+    (url, handle)
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_server_that_refuses_streaming_when_read_then_generate_content_answers_whole_with_no_deltas()
+ {
+    let whole = r#"{"modelVersion":"gemini-test","candidates":[{"content":{"parts":[{"text":"whole answer"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2}}"#;
+    let (url, handle) = serve_fallback(404, r#"{"error":{"message":"not found"}}"#, whole);
+    let provider = GeminiProvider::new(url, "");
+    let mut deltas: Vec<Delta> = Vec::new();
+    let completion = provider
+        .stream(request(), &mut |delta| deltas.push(delta))
+        .await
+        .unwrap();
+    let seen = handle.join().unwrap();
+    assert!(
+        deltas.is_empty(),
+        "a whole fallback reported deltas: {deltas:?}"
+    );
+    assert_eq!(completion.content, "whole answer");
+    assert_eq!(completion.usage.prompt_tokens, 10);
+    assert_eq!(completion.usage.completion_tokens, 2);
+    assert!(
+        seen[0].contains(":streamGenerateContent?alt=sse"),
+        "the first request did not try to stream:\n{}",
+        seen[0]
+    );
+    assert!(
+        seen[1].contains(":generateContent"),
+        "the fallback did not use generateContent:\n{}",
+        seen[1]
+    );
 }
