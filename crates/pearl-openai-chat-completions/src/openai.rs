@@ -6,8 +6,12 @@
 //! moment of the request is `Houses`' job, not this one's -- an empty key here
 //! means the endpoint asked for none, and no Authorization header is sent.
 
+use std::collections::BTreeMap;
+
+use futures_util::StreamExt;
 use pearl_provider::auth::{host_of, provider_name};
-use pearl_provider::types::{Completion, CompletionRequest, ToolCall, Usage};
+use pearl_provider::sse::SseDecoder;
+use pearl_provider::types::{Completion, CompletionRequest, Delta, Function, ToolCall, Usage};
 use pearl_provider::{Houses, Provider, ProviderError};
 use serde::Deserialize;
 use serde_json::Value;
@@ -51,6 +55,40 @@ impl OpenAiProvider {
     fn endpoint(&self) -> String {
         format!("{}/chat/completions", self.base_url)
     }
+
+    fn url(&self) -> Result<reqwest::Url, ProviderError> {
+        let endpoint = self.endpoint();
+        // Name the part that is wrong. reqwest turns a malformed address, a
+        // header value it cannot carry, and a body it cannot serialize into
+        // the same `builder error`, which says nothing about what to change.
+        reqwest::Url::parse(&endpoint).map_err(|e| {
+            ProviderError::Transport(format!(
+                "the address {endpoint:?} is not a URL a request can go to ({e}); write it with https:// and no line break"
+            ))
+        })
+    }
+
+    async fn post(
+        &self,
+        url: &reqwest::Url,
+        body: &Value,
+    ) -> Result<reqwest::Response, ProviderError> {
+        let mut call = self.client.post(url.clone());
+        if !self.api_key.is_empty() {
+            let house = provider_name(&host_of(&self.base_url));
+            let header = reqwest::header::HeaderValue::from_str(&format!("Bearer {}", self.api_key))
+                .map_err(|_| {
+                    ProviderError::Transport(format!(
+                        "the key for {house} cannot travel in an HTTP header; it holds a line break or a character outside ASCII, so export it as one line"
+                    ))
+                })?;
+            call = call.header(reqwest::header::AUTHORIZATION, header);
+        }
+        call.json(body)
+            .send()
+            .await
+            .map_err(|e| ProviderError::Transport(e.to_string()))
+    }
 }
 
 /// Parse a response body into a completion. Split out so the wire shape is
@@ -63,33 +101,10 @@ pub fn parse_response(body: &str) -> Result<Completion, ProviderError> {
 
 impl Provider for OpenAiProvider {
     async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
-        let endpoint = self.endpoint();
-        // Name the part that is wrong. reqwest turns a malformed address, a
-        // header value it cannot carry, and a body it cannot serialize into
-        // the same `builder error`, which says nothing about what to change.
-        let url = reqwest::Url::parse(&endpoint).map_err(|e| {
-            ProviderError::Transport(format!(
-                "the address {endpoint:?} is not a URL a request can go to ({e}); write it with https:// and no line break"
-            ))
-        })?;
+        let url = self.url()?;
         let body = crate::wire::request_body(&request)
             .map_err(|e| ProviderError::Transport(e.to_string()))?;
-        let mut call = self.client.post(url);
-        if !self.api_key.is_empty() {
-            let house = provider_name(&host_of(&self.base_url));
-            let header = reqwest::header::HeaderValue::from_str(&format!("Bearer {}", self.api_key))
-                .map_err(|_| {
-                    ProviderError::Transport(format!(
-                        "the key for {house} cannot travel in an HTTP header; it holds a line break or a character outside ASCII, so export it as one line"
-                    ))
-                })?;
-            call = call.header(reqwest::header::AUTHORIZATION, header);
-        }
-        let response = call
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| ProviderError::Transport(e.to_string()))?;
+        let response = self.post(&url, &body).await?;
         let status = response.status();
         let body = response
             .text()
@@ -106,6 +121,268 @@ impl Provider for OpenAiProvider {
         }
         parse_response(&body)
     }
+
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        on_delta: &mut (dyn FnMut(Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        let mut streaming = request.clone();
+        streaming.stream = true;
+        let mut body = crate::wire::request_body(&streaming)
+            .map_err(|e| ProviderError::Transport(e.to_string()))?;
+        let url = self.url()?;
+        let mut response = self.post(&url, &body).await?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let text = response
+                .text()
+                .await
+                .map_err(|e| ProviderError::Transport(e.to_string()))?;
+            let message = refusal_message(&text);
+            // A compatible server that does not know `stream_options` refuses
+            // the whole request for that one field; ask again without it and
+            // let the runner's estimator cover the missing usage.
+            let said = message.to_lowercase();
+            let retry = matches!(status.as_u16(), 400 | 404 | 422)
+                && (said.contains("stream_options") || said.contains("include_usage"));
+            if retry {
+                if let Some(map) = body.as_object_mut() {
+                    map.remove("stream_options");
+                }
+                response = self.post(&url, &body).await?;
+            } else {
+                let kind = crate::wire::refusal_kind(&message);
+                return Err(ProviderError::Refused {
+                    status: status.as_u16(),
+                    message,
+                    kind,
+                });
+            }
+        }
+        if !response.status().is_success() {
+            let status = response.status();
+            let text = response
+                .text()
+                .await
+                .map_err(|e| ProviderError::Transport(e.to_string()))?;
+            let message = refusal_message(&text);
+            let kind = crate::wire::refusal_kind(&message);
+            return Err(ProviderError::Refused {
+                status: status.as_u16(),
+                message,
+                kind,
+            });
+        }
+        // A compatible server that ignores `stream` answers one JSON body; a
+        // body declared as JSON is read as one rather than silently seen as an
+        // SSE stream with no events in it.
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if content_type.contains("application/json") || content_type.contains("+json") {
+            let body = response
+                .text()
+                .await
+                .map_err(|e| ProviderError::Transport(e.to_string()))?;
+            return parse_response(&body);
+        }
+        let mut state = StreamState::default();
+        let mut decoder = SseDecoder::new();
+        let mut events = Vec::new();
+        let mut chunks = response.bytes_stream();
+        while let Some(chunk) = chunks.next().await {
+            let bytes = chunk.map_err(|e| ProviderError::Transport(e.to_string()))?;
+            decoder.push(&bytes, &mut events);
+            for event in events.drain(..) {
+                state.consume(&event.data, on_delta)?;
+                if state.done {
+                    break;
+                }
+            }
+            if state.done {
+                break;
+            }
+        }
+        decoder.finish(&mut events);
+        for event in events.drain(..) {
+            state.consume(&event.data, on_delta)?;
+            if state.done {
+                break;
+            }
+        }
+        state.finish()
+    }
+}
+
+/// What one streaming round accumulates: the pieces reassembled into the same
+/// completion the non-streaming parser returns.
+#[derive(Default)]
+struct StreamState {
+    model: String,
+    content: String,
+    reasoning: String,
+    tool_calls: BTreeMap<usize, PartialCall>,
+    usage: Option<WireUsage>,
+    saw_choice: bool,
+    done: bool,
+}
+
+#[derive(Default)]
+struct PartialCall {
+    id: String,
+    name: String,
+    arguments: String,
+}
+
+impl StreamState {
+    fn consume(
+        &mut self,
+        data: &str,
+        on_delta: &mut (dyn FnMut(Delta) + Send),
+    ) -> Result<(), ProviderError> {
+        let data = data.trim();
+        if data.is_empty() {
+            return Ok(());
+        }
+        if data == "[DONE]" {
+            self.done = true;
+            return Ok(());
+        }
+        let value: Value =
+            serde_json::from_str(data).map_err(|e| ProviderError::Decode(e.to_string()))?;
+        if let Some(error) = value.get("error").filter(|e| !e.is_null()) {
+            let message = error
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| error.to_string());
+            return Err(ProviderError::Transport(format!("stream error: {message}")));
+        }
+        let chunk: StreamChunk = serde_json::from_value(value.clone())
+            .map_err(|e| ProviderError::Decode(e.to_string()))?;
+        if !chunk.choices.is_empty() {
+            self.saw_choice = true;
+        }
+        if let Some(model) = chunk.model.filter(|m| !m.is_empty()) {
+            self.model = model;
+        }
+        if let Some(usage) = chunk.usage {
+            self.usage = Some(usage);
+        }
+        let Some(choice) = chunk.choices.into_iter().next() else {
+            return Ok(());
+        };
+        let delta = choice.delta;
+        if let Some(text) = delta.content.filter(|t| !t.is_empty()) {
+            self.content.push_str(&text);
+            on_delta(Delta::Text(text));
+        }
+        if let Some(thought) = delta.reasoning_content.filter(|t| !t.is_empty()) {
+            self.reasoning.push_str(&thought);
+            on_delta(Delta::Reasoning(thought));
+        }
+        for call in delta.tool_calls.unwrap_or_default() {
+            let index = call.index;
+            let id = call.id.filter(|s| !s.is_empty());
+            let (name, arguments) = match call.function {
+                Some(function) => (
+                    function.name.filter(|s| !s.is_empty()),
+                    function.arguments.unwrap_or_default(),
+                ),
+                None => (None, String::new()),
+            };
+            let entry = self.tool_calls.entry(index).or_default();
+            if let Some(id) = &id {
+                entry.id = id.clone();
+            }
+            if let Some(name) = &name {
+                entry.name.push_str(name);
+            }
+            entry.arguments.push_str(&arguments);
+            if id.is_some() || name.is_some() || !arguments.is_empty() {
+                on_delta(Delta::ToolCall {
+                    index,
+                    id,
+                    name,
+                    arguments,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<Completion, ProviderError> {
+        if !self.saw_choice {
+            return Err(ProviderError::EmptyResponse);
+        }
+        let tool_calls = self
+            .tool_calls
+            .into_values()
+            .map(|call| ToolCall {
+                id: call.id,
+                kind: String::from("function"),
+                function: Function {
+                    name: call.name,
+                    arguments: call.arguments,
+                },
+            })
+            .collect();
+        Ok(Completion {
+            content: self.content,
+            reasoning: (!self.reasoning.is_empty()).then_some(self.reasoning),
+            model: self.model,
+            tool_calls,
+            usage: self.usage.map_or_else(Usage::default, usage_of),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct StreamChunk {
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    choices: Vec<StreamChoice>,
+    #[serde(default)]
+    usage: Option<WireUsage>,
+}
+
+#[derive(Deserialize)]
+struct StreamChoice {
+    #[serde(default)]
+    delta: StreamDelta,
+}
+
+#[derive(Deserialize, Default)]
+struct StreamDelta {
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default, alias = "reasoning")]
+    reasoning_content: Option<String>,
+    #[serde(default)]
+    tool_calls: Option<Vec<StreamToolCall>>,
+}
+
+#[derive(Deserialize)]
+struct StreamToolCall {
+    #[serde(default)]
+    index: usize,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    function: Option<StreamFunction>,
+}
+
+#[derive(Deserialize, Default)]
+struct StreamFunction {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    arguments: Option<String>,
 }
 
 /// What the endpoint said, in its words. Most houses put it in
@@ -156,6 +433,17 @@ impl<F: Fn() -> String + Sync> Provider for OpenAiHouses<F> {
         let key = self.houses.credential().map(|c| c.key).unwrap_or_default();
         OpenAiProvider::new(self.houses.endpoint(), key)
             .complete(request)
+            .await
+    }
+
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        on_delta: &mut (dyn FnMut(Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        let key = self.houses.credential().map(|c| c.key).unwrap_or_default();
+        OpenAiProvider::new(self.houses.endpoint(), key)
+            .stream(request, on_delta)
             .await
     }
 
@@ -219,16 +507,7 @@ struct WireMessage {
 impl WireResponse {
     fn into_completion(self) -> Option<Completion> {
         let choice = self.choices.into_iter().next()?;
-        let usage = self.usage.map_or_else(Usage::default, |u| Usage {
-            prompt_tokens: u.prompt_tokens,
-            completion_tokens: u.completion_tokens,
-            cost_nano_usd: u.cost.as_ref().and_then(nano_usd),
-            cached_tokens: u
-                .prompt_tokens_details
-                .map(|d| d.cached_tokens)
-                .unwrap_or(0)
-                .max(u.prompt_cache_hit_tokens),
-        });
+        let usage = self.usage.map_or_else(Usage::default, usage_of);
         Some(Completion {
             content: choice.message.content.unwrap_or_default(),
             reasoning: choice.message.reasoning_content.filter(|r| !r.is_empty()),
@@ -236,6 +515,19 @@ impl WireResponse {
             tool_calls: choice.message.tool_calls.unwrap_or_default(),
             usage,
         })
+    }
+}
+
+fn usage_of(u: WireUsage) -> Usage {
+    Usage {
+        prompt_tokens: u.prompt_tokens,
+        completion_tokens: u.completion_tokens,
+        cost_nano_usd: u.cost.as_ref().and_then(nano_usd),
+        cached_tokens: u
+            .prompt_tokens_details
+            .map(|d| d.cached_tokens)
+            .unwrap_or(0)
+            .max(u.prompt_cache_hit_tokens),
     }
 }
 

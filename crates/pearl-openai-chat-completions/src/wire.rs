@@ -176,6 +176,10 @@ struct WireRequest<'a> {
     messages: Vec<WireMessage<'a>>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     stream: bool,
+    /// Ask the endpoint for a final chunk carrying usage. Servers that do not
+    /// know the field are retried without it by the streaming client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stream_options: Option<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tools: Vec<WireTool<'a>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -194,6 +198,7 @@ impl<'a> WireRequest<'a> {
             model: &request.model,
             messages: request.messages.iter().map(WireMessage).collect(),
             stream: request.stream,
+            stream_options: request.stream.then(|| json!({ "include_usage": true })),
             tools: request.tools.iter().map(WireTool).collect(),
             reasoning_effort: effort_word(request.dialect, request.effort),
             extra: thinking_fields(request.dialect, request.effort, request.window),

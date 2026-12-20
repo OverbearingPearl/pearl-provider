@@ -6,7 +6,7 @@
 
 use thiserror::Error;
 
-use crate::types::{Completion, CompletionRequest};
+use crate::types::{Completion, CompletionRequest, Delta};
 
 /// What kind of refusal an endpoint returned. A protocol crate classifies its
 /// own wording into this contract-level vocabulary so callers can react
@@ -50,6 +50,23 @@ pub trait Provider {
         request: CompletionRequest,
     ) -> impl std::future::Future<Output = Result<Completion, ProviderError>> + Send;
 
+    /// The same request answered as it arrives: each piece is handed to
+    /// `on_delta`, and the whole `Completion` is still returned at the end.
+    /// A wire that streams forces its streaming path here regardless of
+    /// `request.stream`.
+    ///
+    /// The default is a provider that answers whole: no delta is reported and
+    /// `complete` stands in. A real wire overrides this; a mock that only
+    /// wants to answer whole does not have to.
+    fn stream(
+        &self,
+        request: CompletionRequest,
+        on_delta: &mut (dyn FnMut(Delta) + Send),
+    ) -> impl std::future::Future<Output = Result<Completion, ProviderError>> + Send {
+        let _ = on_delta;
+        self.complete(request)
+    }
+
     /// The house this provider bills right now. A bill carries this name so a
     /// price can be read with the payer that was in force when the request went
     /// out, not the row selected later at draw time. The default is unnamed:
@@ -69,6 +86,14 @@ impl<P: Provider + ?Sized> Provider for std::sync::Arc<P> {
         request: CompletionRequest,
     ) -> impl std::future::Future<Output = Result<Completion, ProviderError>> + Send {
         self.as_ref().complete(request)
+    }
+
+    fn stream(
+        &self,
+        request: CompletionRequest,
+        on_delta: &mut (dyn FnMut(Delta) + Send),
+    ) -> impl std::future::Future<Output = Result<Completion, ProviderError>> + Send {
+        self.as_ref().stream(request, on_delta)
     }
 
     fn house(&self) -> String {

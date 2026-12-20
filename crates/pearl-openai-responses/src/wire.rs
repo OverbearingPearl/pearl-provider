@@ -108,6 +108,12 @@ fn effort_word(effort: Option<Effort>) -> Option<&'static str> {
 pub fn parse_response(body: &str) -> Result<Completion, ProviderError> {
     let value: Value =
         serde_json::from_str(body).map_err(|e| ProviderError::Decode(e.to_string()))?;
+    parse_value(&value)
+}
+
+/// The same parse from an already decoded response object, so a streaming
+/// `response.completed` event is read by the one parser that owns the shape.
+pub fn parse_value(value: &Value) -> Result<Completion, ProviderError> {
     let output = value
         .get("output")
         .and_then(Value::as_array)

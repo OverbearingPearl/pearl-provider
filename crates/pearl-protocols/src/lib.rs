@@ -11,7 +11,7 @@ use pearl_anthropic_messages::AnthropicHouses;
 use pearl_gemini_generate_content::GeminiHouses;
 use pearl_openai_chat_completions::OpenAiHouses;
 use pearl_openai_responses::OpenAiResponsesHouses;
-use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError};
+use pearl_provider::{Completion, CompletionRequest, Delta, Provider, ProviderError};
 
 /// The concrete wire a client speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +116,19 @@ impl<F: Fn() -> String + Sync> Provider for Client<F> {
             Self::OpenAiResponses(houses) => houses.complete(request).await,
             Self::AnthropicMessages(houses) => houses.complete(request).await,
             Self::GeminiGenerateContent(houses) => houses.complete(request).await,
+        }
+    }
+
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        on_delta: &mut (dyn FnMut(Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        match self {
+            Self::OpenAiChatCompletions(houses) => houses.stream(request, on_delta).await,
+            Self::OpenAiResponses(houses) => houses.stream(request, on_delta).await,
+            Self::AnthropicMessages(houses) => houses.stream(request, on_delta).await,
+            Self::GeminiGenerateContent(houses) => houses.stream(request, on_delta).await,
         }
     }
 

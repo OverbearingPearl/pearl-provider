@@ -9,13 +9,15 @@ pub mod dialect;
 pub mod effort;
 pub mod houses;
 pub mod provider;
+pub mod sse;
 pub mod types;
 
 pub use dialect::Dialect;
 pub use effort::Effort;
 pub use houses::Houses;
 pub use provider::{Provider, ProviderError, RefusalKind};
+pub use sse::{SseDecoder, SseEvent};
 pub use types::{
-    ChatMessage, Completion, CompletionRequest, Function, ImagePart, Role, ToolCall, ToolSpec,
-    Usage,
+    ChatMessage, Completion, CompletionRequest, Delta, Function, ImagePart, Role, ToolCall,
+    ToolSpec, Usage,
 };

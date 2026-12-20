@@ -227,3 +227,22 @@ impl Completion {
         !self.tool_calls.is_empty()
     }
 }
+
+/// One piece of an answer as it arrives on a streaming wire. The provider
+/// still returns the whole `Completion`; deltas exist for the caller that has
+/// to notice the first token or show the words while they are being written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Delta {
+    /// Answer text that arrived.
+    Text(String),
+    /// Thinking text that arrived.
+    Reasoning(String),
+    /// A fragment of one tool call: the id and name usually come first, the
+    /// arguments in pieces after them. `index` orders the calls in the round.
+    ToolCall {
+        index: usize,
+        id: Option<String>,
+        name: Option<String>,
+        arguments: String,
+    },
+}

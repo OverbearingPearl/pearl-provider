@@ -13,6 +13,7 @@ categories = ["development-tools"]
 
 [dependencies]
 pearl-provider.workspace = true
+futures-util.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true
 
