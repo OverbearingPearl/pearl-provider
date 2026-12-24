@@ -7,7 +7,9 @@
 //! place that translation lives, so the ladder and the request cannot
 //! disagree about what a word means.
 
-use pearl_provider::{ChatMessage, CompletionRequest, Dialect, Effort, RefusalKind, ToolSpec};
+use pearl_provider::{
+    ChatMessage, CompletionRequest, Dialect, Effort, RefusalKind, Role, ToolSpec,
+};
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
@@ -106,6 +108,20 @@ pub fn thinking_fields(
     effort: Option<Effort>,
     window: u32,
 ) -> Option<Map<String, Value>> {
+    thinking_fields_for(dialect, "", effort, window)
+}
+
+/// The same translation, with the model id in hand for the one dialect whose
+/// effort field is model-specific. A `deepseek-v4*` or `deepseek-flash*` model
+/// takes a strength word beside the toggle; older DeepSeek models take only
+/// the toggle, and an unknown/empty model name is treated as the newer shape
+/// so a direct caller still gets a usable field map.
+pub fn thinking_fields_for(
+    dialect: Dialect,
+    model: &str,
+    effort: Option<Effort>,
+    window: u32,
+) -> Option<Map<String, Value>> {
     let e = effort?;
     let mut m = Map::new();
     match dialect {
@@ -114,6 +130,30 @@ pub fn thinking_fields(
         // The model id decides. Sending a field would be a guess about a
         // house that has told us it does not take one.
         Dialect::Silent => return None,
+        Dialect::DeepSeek => {
+            if e == Effort::Off {
+                m.insert(String::from("thinking"), json!({ "type": "disabled" }));
+            } else {
+                m.insert(String::from("thinking"), json!({ "type": "enabled" }));
+                // DeepSeek rejects the word `off` as a reasoning_effort, so
+                // off is expressed only by the thinking toggle above. Older
+                // DeepSeek models take the toggle without a strength word.
+                let slug = model
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(model)
+                    .split('@')
+                    .next()
+                    .unwrap_or(model)
+                    .to_ascii_lowercase();
+                if slug.is_empty()
+                    || slug.starts_with("deepseek-v4")
+                    || slug.starts_with("deepseek-flash")
+                {
+                    m.insert(String::from("reasoning_effort"), json!(e.as_str()));
+                }
+            }
+        }
         Dialect::Qwen => {
             if e == Effort::Off {
                 m.insert(String::from("enable_thinking"), json!(false));
@@ -196,12 +236,28 @@ impl<'a> WireRequest<'a> {
     fn from_request(request: &'a CompletionRequest, stream: bool) -> Self {
         Self {
             model: &request.model,
-            messages: request.messages.iter().map(WireMessage).collect(),
+            messages: request
+                .messages
+                .iter()
+                .map(|message| {
+                    let replay = request.dialect.replays_reasoning(&request.model);
+                    WireMessage {
+                        message,
+                        send_reasoning: replay,
+                        fill_empty_reasoning: replay,
+                    }
+                })
+                .collect(),
             stream,
             stream_options: stream.then(|| json!({ "include_usage": true })),
             tools: request.tools.iter().map(WireTool).collect(),
             reasoning_effort: effort_word(request.dialect, request.effort),
-            extra: thinking_fields(request.dialect, request.effort, request.window),
+            extra: thinking_fields_for(
+                request.dialect,
+                &request.model,
+                request.effort,
+                request.window,
+            ),
         }
     }
 }
@@ -240,7 +296,14 @@ impl Serialize for WireTool<'_> {
 
 /// One message in the shape `/chat/completions` reads: text stays a string,
 /// pictures become content parts beside the text.
-struct WireMessage<'a>(&'a ChatMessage);
+struct WireMessage<'a> {
+    message: &'a ChatMessage,
+    /// Thinking-mode endpoints require prior thinking to be echoed back.
+    send_reasoning: bool,
+    /// DeepSeek rejects a tool-call turn with no `reasoning_content` field at
+    /// all; an empty string is accepted and costs no prompt tokens.
+    fill_empty_reasoning: bool,
+}
 
 impl Serialize for WireMessage<'_> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -248,7 +311,7 @@ impl Serialize for WireMessage<'_> {
         S: Serializer,
     {
         use serde::ser::SerializeMap;
-        let message = self.0;
+        let message = self.message;
         let mut map = serializer.serialize_map(None)?;
         map.serialize_entry("role", &message.role)?;
         if message.image_parts.is_empty() {
@@ -270,6 +333,13 @@ impl Serialize for WireMessage<'_> {
         if let Some(id) = &message.tool_call_id {
             map.serialize_entry("tool_call_id", id)?;
         }
+        if self.send_reasoning && message.role == Role::Assistant {
+            if let Some(reasoning) = &message.reasoning_content {
+                map.serialize_entry("reasoning_content", reasoning)?;
+            } else if self.fill_empty_reasoning && !message.tool_calls.is_empty() {
+                map.serialize_entry("reasoning_content", "")?;
+            }
+        }
         map.end()
     }
 }
@@ -283,6 +353,13 @@ pub fn request_body(request: &CompletionRequest, stream: bool) -> Result<Value, 
 /// Serialize messages in their `/chat/completions` wire shape. Used by tests
 /// and callers that need to inspect the exact messages that will be sent.
 pub fn messages_json(messages: &[ChatMessage]) -> Result<String, serde_json::Error> {
-    let wrapped: Vec<WireMessage> = messages.iter().map(WireMessage).collect();
+    let wrapped: Vec<WireMessage> = messages
+        .iter()
+        .map(|message| WireMessage {
+            message,
+            send_reasoning: true,
+            fill_empty_reasoning: false,
+        })
+        .collect();
     serde_json::to_string(&wrapped)
 }

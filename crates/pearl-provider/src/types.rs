@@ -121,6 +121,10 @@ pub struct ChatMessage {
     pub image_parts: Vec<ImagePart>,
     pub tool_calls: Vec<ToolCall>,
     pub tool_call_id: Option<String>,
+    /// Thinking the endpoint returned for an assistant turn. Thinking-mode
+    /// endpoints such as DeepSeek require it back on later tool-call turns;
+    /// other endpoints never see it.
+    pub reasoning_content: Option<String>,
 }
 
 impl ChatMessage {
@@ -131,6 +135,7 @@ impl ChatMessage {
             image_parts: Vec::new(),
             tool_calls: Vec::new(),
             tool_call_id: None,
+            reasoning_content: None,
         }
     }
 
@@ -149,6 +154,7 @@ impl ChatMessage {
             image_parts: Vec::new(),
             tool_calls,
             tool_call_id: None,
+            reasoning_content: None,
         }
     }
 
@@ -160,7 +166,15 @@ impl ChatMessage {
             image_parts: Vec::new(),
             tool_calls: Vec::new(),
             tool_call_id: Some(tool_call_id.into()),
+            reasoning_content: None,
         }
+    }
+
+    /// Attach the model's thinking so a thinking-mode endpoint can replay it
+    /// on a later tool-call turn.
+    pub fn with_reasoning(mut self, reasoning: impl Into<String>) -> Self {
+        self.reasoning_content = Some(reasoning.into());
+        self
     }
 }
 
@@ -202,7 +216,8 @@ pub struct Usage {
 pub struct Completion {
     pub content: String,
     /// What the model worked out before answering, when the endpoint sends it.
-    /// Kept for the human and never sent back.
+    /// Kept for the human and replayed on later tool-call turns by endpoints
+    /// that require it, such as DeepSeek in thinking mode.
     pub reasoning: Option<String>,
     pub model: String,
     pub tool_calls: Vec<ToolCall>,

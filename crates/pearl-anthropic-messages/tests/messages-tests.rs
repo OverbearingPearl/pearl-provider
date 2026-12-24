@@ -67,6 +67,7 @@ fn given_system_user_history_and_tools_when_serialized_then_anthropic_shape_is_u
             },
         }],
         tool_call_id: None,
+        reasoning_content: None,
     });
     req.messages
         .push(ChatMessage::tool_result("c1", "the notes"));

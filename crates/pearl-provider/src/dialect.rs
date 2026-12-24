@@ -15,9 +15,13 @@ pub enum Dialect {
     /// `reasoning_effort`: the field the compatibility layer is named for.
     OpenAi,
     /// No field at all: the model, or the server's own default, decides.
-    /// DeepSeek is the house that works this way by design; an endpoint that
-    /// refuses every thinking field ends up here too, by being told so.
+    /// An endpoint that refuses every thinking field ends up here too, by
+    /// being told so.
     Silent,
+    /// `thinking: {type: enabled|disabled}`, plus `reasoning_effort` on the
+    /// models that take a word. DeepSeek requires thinking-mode assistant
+    /// tool calls to echo their `reasoning_content` back.
+    DeepSeek,
     /// `enable_thinking` plus a token budget.
     Qwen,
     /// `thinking: {type: enabled|disabled}`, with no strength.
@@ -32,7 +36,7 @@ impl Dialect {
     /// and the one a refusal can correct.
     pub fn for_house(house: &str) -> Self {
         match house {
-            "deepseek" => Dialect::Silent,
+            "deepseek" => Dialect::DeepSeek,
             "dashscope" | "aliyun" | "qwen" => Dialect::Qwen,
             "bigmodel" | "zhipu" | "glm" => Dialect::Glm,
             "anthropic" => Dialect::Anthropic,
@@ -40,10 +44,39 @@ impl Dialect {
         }
     }
 
+    /// Whether assistant tool-call turns must carry `reasoning_content` back.
+    ///
+    /// Native DeepSeek rejects a thinking-mode tool call without the field.
+    /// Some gateways front a DeepSeek model under another house name, so the
+    /// model id is also a signal. Other compatible servers often reject an
+    /// unknown field on assistant messages, so this is deliberately narrow.
+    pub fn replays_reasoning(self, model: &str) -> bool {
+        if self == Dialect::DeepSeek {
+            return true;
+        }
+        let slug = model
+            .rsplit('/')
+            .next()
+            .unwrap_or(model)
+            .split('@')
+            .next()
+            .unwrap_or(model)
+            .to_ascii_lowercase();
+        slug.starts_with("deepseek-")
+            && (slug.starts_with("deepseek-reasoner")
+                || slug.starts_with("deepseek-flash")
+                || slug.starts_with("deepseek-r")
+                || slug
+                    .chars()
+                    .nth("deepseek-v".len())
+                    .is_some_and(|c| c.is_ascii_digit()))
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Dialect::OpenAi => "openai",
             Dialect::Silent => "silent",
+            Dialect::DeepSeek => "deepseek",
             Dialect::Qwen => "qwen",
             Dialect::Glm => "glm",
             Dialect::Anthropic => "anthropic",
@@ -53,7 +86,8 @@ impl Dialect {
     pub fn parse(word: &str) -> Option<Self> {
         match word {
             "openai" => Some(Dialect::OpenAi),
-            "silent" | "deepseek" => Some(Dialect::Silent),
+            "silent" => Some(Dialect::Silent),
+            "deepseek" => Some(Dialect::DeepSeek),
             "qwen" => Some(Dialect::Qwen),
             "glm" => Some(Dialect::Glm),
             "anthropic" => Some(Dialect::Anthropic),
@@ -81,6 +115,9 @@ impl Dialect {
                 Effort::XHigh,
             ],
             Dialect::Silent => &[],
+            // DeepSeek accepts the whole ladder: off is the thinking toggle,
+            // and the other words travel as `reasoning_effort`.
+            Dialect::DeepSeek => &Effort::LADDER,
             // The budget houses take a number, so every rung has somewhere to
             // land: the same seven words mean the same seven strengths.
             Dialect::Qwen => &Effort::LADDER,
@@ -98,6 +135,9 @@ impl Dialect {
             Dialect::Silent => {
                 String::from("this endpoint has no thinking setting, so the model decides")
             }
+            Dialect::DeepSeek => String::from(
+                "this endpoint takes thinking on or off and a strength: off, minimal, low, medium, high, xhigh or max",
+            ),
             Dialect::Glm => {
                 String::from("this endpoint has thinking on or off, with nothing in between")
             }
