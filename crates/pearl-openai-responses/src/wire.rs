@@ -30,8 +30,17 @@ pub fn request_body(request: &CompletionRequest, stream: bool) -> Value {
         body.insert(String::from("tools"), Value::Array(tools));
     }
 
-    if let Some(effort) = effort_word(request.effort) {
-        body.insert(String::from("reasoning"), json!({ "effort": effort }));
+    let effort = effort_word(request.effort);
+    let summary = request.summary.map(|s| s.as_str());
+    if effort.is_some() || summary.is_some() {
+        let mut reasoning = serde_json::Map::new();
+        if let Some(effort) = effort {
+            reasoning.insert(String::from("effort"), json!(effort));
+        }
+        if let Some(summary) = summary {
+            reasoning.insert(String::from("summary"), json!(summary));
+        }
+        body.insert(String::from("reasoning"), Value::Object(reasoning));
     }
 
     if stream {

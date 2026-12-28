@@ -209,6 +209,7 @@ fn completion_request(
         messages,
         tools: Vec::new(),
         effort: Some(Effort::High),
+        summary: None,
         dialect,
         window: 128_000,
     }

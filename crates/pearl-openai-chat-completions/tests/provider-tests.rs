@@ -15,6 +15,7 @@ fn request() -> CompletionRequest {
         messages: vec![ChatMessage::new(Role::User, "hi")],
         tools: vec![],
         effort: None,
+        summary: None,
         dialect: Dialect::OpenAi,
         window: 128_000,
     }
@@ -64,6 +65,7 @@ fn given_a_request_when_serialized_then_model_and_messages_on_the_wire() {
         messages: vec![ChatMessage::new(Role::User, "hi")],
         tools: vec![],
         effort: None,
+        summary: None,
         dialect: Dialect::OpenAi,
         window: 128_000,
     };
@@ -169,6 +171,7 @@ async fn given_a_mock_provider_when_streamed_then_it_answers_offline() {
         messages: vec![ChatMessage::new(Role::User, "ping")],
         tools: vec![],
         effort: None,
+        summary: None,
         dialect: Dialect::OpenAi,
         window: 128_000,
     };

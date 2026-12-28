@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::dialect::Dialect;
 use crate::effort::Effort;
+use crate::summary::Summary;
 
 /// The role of a chat message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,7 +181,8 @@ impl ChatMessage {
 
 /// A completion request. The model is chosen per request, not stored on the
 /// client, so a task can pick its own model. Provider-specific fields are
-/// derived by the protocol crate from `effort`, `dialect`, and `window`.
+/// derived by the protocol crate from `effort`, `summary`, `dialect`, and
+/// `window`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompletionRequest {
     pub model: String,
@@ -189,6 +191,9 @@ pub struct CompletionRequest {
     /// How hard to think, when the endpoint has such a knob. `None` leaves the
     /// decision to the endpoint.
     pub effort: Option<Effort>,
+    /// Whether to ask for a summary of the thinking along with the answer.
+    /// `None` sends nothing and leaves the endpoint's default in charge.
+    pub summary: Option<Summary>,
     /// The endpoint's thinking dialect, when one is known.
     pub dialect: Dialect,
     /// The token window the endpoint is believed to have, used by protocols

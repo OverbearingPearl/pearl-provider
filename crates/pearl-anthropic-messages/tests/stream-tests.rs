@@ -14,6 +14,7 @@ fn request() -> CompletionRequest {
         messages: vec![ChatMessage::new(Role::User, "hi")],
         tools: vec![],
         effort: None,
+        summary: None,
         dialect: Dialect::OpenAi,
         window: 128_000,
     }
