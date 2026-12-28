@@ -8,7 +8,7 @@ use pearl_openai_responses::{OpenAiResponsesProvider, parse_response};
 use pearl_provider::types::{
     ChatMessage, CompletionRequest, Function, ImagePart, Role, ToolCall, ToolSpec,
 };
-use pearl_provider::{Dialect, Effort, Provider, RefusalKind};
+use pearl_provider::{Dialect, Effort, Provider, RefusalKind, Summary};
 use rstest::rstest;
 use serde_json::json;
 
@@ -18,6 +18,7 @@ fn request() -> CompletionRequest {
         messages: vec![ChatMessage::new(Role::User, "hi")],
         tools: vec![],
         effort: None,
+        summary: None,
         dialect: Dialect::OpenAi,
         window: 128_000,
     }
@@ -116,6 +117,38 @@ fn given_an_effort_when_serialized_then_reasoning_effort_is_set() {
         json!("none")
     );
 
+    req.effort = None;
+    assert!(request_body(&req, false).get("reasoning").is_none());
+}
+
+#[rstest]
+fn given_a_summary_when_serialized_then_reasoning_summary_is_set_alone_or_with_effort() {
+    let mut req = request();
+    req.summary = Some(Summary::Concise);
+    assert_eq!(
+        request_body(&req, false)["reasoning"]["summary"],
+        json!("concise")
+    );
+    assert!(
+        request_body(&req, false)["reasoning"]
+            .get("effort")
+            .is_none()
+    );
+
+    req.effort = Some(Effort::High);
+    req.summary = Some(Summary::Detailed);
+    assert_eq!(
+        request_body(&req, false)["reasoning"],
+        json!({"effort": "high", "summary": "detailed"})
+    );
+
+    req.summary = Some(Summary::Auto);
+    assert_eq!(
+        request_body(&req, false)["reasoning"]["summary"],
+        json!("auto")
+    );
+
+    req.summary = None;
     req.effort = None;
     assert!(request_body(&req, false).get("reasoning").is_none());
 }
