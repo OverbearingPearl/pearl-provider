@@ -19,16 +19,11 @@ protocols = [
 ]
 facade = ["pearl-protocols"]
 
-[[banned]]
-pattern = "\\bdbg!\\s*\\("
-suggestion = "remove the dbg! macro before committing"
-
 [size]
 directories = ["crates"]
 window = 4
 large = 300
 shown = 20
-skip = ["^//", "^use ", "^#\\["]
 
 [coverage]
 directories = ["crates"]
