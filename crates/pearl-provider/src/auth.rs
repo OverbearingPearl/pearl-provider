@@ -140,6 +140,75 @@ pub fn find(entries: &[Entry], host: &str) -> Option<Credential> {
         })
 }
 
+/// The person's home directory, as this platform spells it.
+///
+/// Unix asks `HOME` and nothing else, exactly as before. A native Windows
+/// shell sets `USERPROFILE` and usually has no `HOME` at all, so asking only
+/// `HOME` there found no authinfo and reported no key on a machine with one.
+/// The POSIX spelling Git Bash exports (`/c/Users/x`) is translated so either
+/// shell finds the same file.
+fn home_dir() -> Option<PathBuf> {
+    #[cfg(not(windows))]
+    {
+        let home = std::env::var_os("HOME")?;
+        (!home.is_empty()).then(|| PathBuf::from(home))
+    }
+    #[cfg(windows)]
+    {
+        if let Some(home) = std::env::var_os("USERPROFILE").and_then(native_path) {
+            return Some(home);
+        }
+        if let (Some(drive), Some(path)) =
+            (std::env::var_os("HOMEDRIVE"), std::env::var_os("HOMEPATH"))
+        {
+            let mut combined = drive;
+            combined.push(path);
+            if let Some(home) = native_path(combined) {
+                return Some(home);
+            }
+        }
+        std::env::var_os("HOME").and_then(native_path)
+    }
+}
+
+/// A home must name an absolute native path: a POSIX `/c/Users/...` is
+/// translated first, and anything still lacking a drive or UNC prefix is not a
+/// Windows home.
+#[cfg(windows)]
+fn native_path(value: std::ffi::OsString) -> Option<PathBuf> {
+    if value.is_empty() {
+        return None;
+    }
+    let text = value.to_string_lossy();
+    let translated = msys_to_windows(&text).unwrap_or_else(|| text.to_string());
+    let path = PathBuf::from(translated);
+    matches!(
+        path.components().next(),
+        Some(std::path::Component::Prefix(_))
+    )
+    .then_some(path)
+}
+
+/// Turn the POSIX spelling Git Bash and MSYS give a drive path into the
+/// native one: `/<drive>/...` and `/cygdrive/<drive>/...`.
+#[cfg(windows)]
+fn msys_to_windows(text: &str) -> Option<String> {
+    let rest = text
+        .strip_prefix("/cygdrive/")
+        .or_else(|| text.strip_prefix('/'))?;
+    let mut parts = rest.splitn(2, '/');
+    let drive = parts.next()?;
+    if drive.len() != 1 || !drive.as_bytes()[0].is_ascii_alphabetic() {
+        return None;
+    }
+    let tail = parts.next().unwrap_or("");
+    Some(format!(
+        "{}:\\{}",
+        drive.to_ascii_uppercase(),
+        tail.replace('/', "\\")
+    ))
+}
+
 /// Where authinfo lives: `$AUTHINFO`, else `~/.authinfo` when it exists,
 /// else `~/.authinfo.gpg` when that does. The encrypted form is read through
 /// the user's own gpg, so the keys and the agent stay where they already are.
@@ -149,7 +218,7 @@ pub fn default_path() -> Option<PathBuf> {
             return Some(PathBuf::from(p));
         }
     }
-    let home = PathBuf::from(std::env::var("HOME").ok()?);
+    let home = home_dir()?;
     let plain = home.join(".authinfo");
     if plain.exists() {
         return Some(plain);
