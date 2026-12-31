@@ -19,13 +19,20 @@ if [ -n "$MAIN" ] && [ -f "$ROOT/crates/$MAIN/Cargo.toml" ]; then
     MANIFEST="$ROOT/crates/$MAIN/Cargo.toml"
 fi
 
+# A crate may inherit its version with `version.workspace = true`, which
+# parses as a table rather than a string; resolve it against the workspace
+# manifest at the repository root.
 DECLARED="$(python3 -c '
 import sys, tomllib
 with open(sys.argv[1], "rb") as fh:
     d = tomllib.load(fh)
 v = d.get("package", {}).get("version") or d.get("workspace", {}).get("package", {}).get("version", "")
+if isinstance(v, dict):
+    with open(sys.argv[2], "rb") as fh:
+        root = tomllib.load(fh)
+    v = root.get("workspace", {}).get("package", {}).get("version", "")
 print(v)
-' "$MANIFEST")"
+' "$MANIFEST" "$ROOT/Cargo.toml")"
 
 if [ "$DECLARED" != "$VERSION" ]; then
     printf 'release-check: tag %s (version %s) does not match declared version %s in %s\n' \

@@ -122,27 +122,38 @@ fn given_neither_source_when_the_key_is_resolved_then_there_is_none() {
 // one story is never chosen against another story's home.
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Run `f` with HOME pointed at `home` and AUTHINFO unset, then put the
+/// Run `f` with the home pointed at `home` and AUTHINFO unset, then put the
 /// environment back. The lock serialises the stories that touch it.
+///
+/// On Windows the product asks `USERPROFILE` first and then `HOMEDRIVE` +
+/// `HOMEPATH`, so those must be redirected too or the story would read the
+/// runner's real home instead of its temp directory.
 fn with_home(home: &std::path::Path, f: impl FnOnce()) {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let old_home = std::env::var("HOME").ok();
-    let old_authinfo = std::env::var("AUTHINFO").ok();
+    let keys = ["HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "AUTHINFO"];
+    let old: Vec<(&str, Option<std::ffi::OsString>)> = keys
+        .iter()
+        .map(|key| (*key, std::env::var_os(key)))
+        .collect();
     // Edition 2024 marks env mutation unsafe; the lock above is what makes
     // it safe here, because no other story reads these while it is held.
     unsafe {
         std::env::set_var("HOME", home);
+        #[cfg(windows)]
+        {
+            std::env::set_var("USERPROFILE", home);
+            std::env::remove_var("HOMEDRIVE");
+            std::env::remove_var("HOMEPATH");
+        }
         std::env::remove_var("AUTHINFO");
     }
     f();
     unsafe {
-        match old_home {
-            Some(h) => std::env::set_var("HOME", h),
-            None => std::env::remove_var("HOME"),
-        }
-        match old_authinfo {
-            Some(a) => std::env::set_var("AUTHINFO", a),
-            None => std::env::remove_var("AUTHINFO"),
+        for (key, value) in old {
+            match value {
+                Some(held) => std::env::set_var(key, held),
+                None => std::env::remove_var(key),
+            }
         }
     }
 }
